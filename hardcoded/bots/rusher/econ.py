@@ -144,9 +144,10 @@ class EconPlanner:
                 r = max(1, min(8, END_ROUND - t.round + 1, math.ceil(min(etas)) + 1))
                 self.H = sum(GAMMA ** i for i in range(r))
 
-    def sing_need(self, p: dict) -> float:
+    def sing_need(self, p: dict, low: bool = False) -> float:
         """Science still needed for the singularity: the cheapest tech of each missing age in
-        every field (available ones first), then the singularity itself."""
+        every field (available ones first; with `low` the cheapest of all, a lower bound), then
+        the singularity itself."""
         meth = bool(p["techs"].get("wiss_methode"))
         disc = (2, 3, 4, 5, 10)
         if p["techs"].get("singularitaet"):
@@ -159,7 +160,7 @@ class EconPlanner:
                 if not lst:
                     continue
                 av = [x for x in lst if p.get("avail", {}).get(x["k"]) and not p["techs"].get(x["k"])]
-                need += min(max(0, x["c"] - (disc[age] if meth else 0)) for x in (av or lst))
+                need += min(max(0, x["c"] - (disc[age] if meth else 0)) for x in (lst if low else av or lst))
         return need
 
     def sing_eta(self, pi: int) -> float:
@@ -287,10 +288,11 @@ class EconPlanner:
                 out.append(("rail" + tag[4:], [("buildRoad", {"r": r, "c": c, "target": 2}) for r, c in tiles]))
         return out
 
-    def singularity_path(self, max_len: int = 10):
+    def singularity_path(self, max_len: int = 20):
         """Research chain that reaches the singularity in this turn, built greedily on a fork:
         the scientific method first, then the cheapest tech that raises a field still short of
-        the modern age, then the singularity. None if it is out of reach."""
+        the modern age (from any age, held techs too: the singularity wins), then the
+        singularity. None if it is out of reach."""
         t = self.t
         if t.has("singularitaet"):
             return None
@@ -299,7 +301,9 @@ class EconPlanner:
             x = self.pool.get(k)
             if on and x and 0 <= x["f"] < 4:
                 best[x["f"]] = max(best[x["f"]], x["age"])
-        if min(best) < 2 or sum(3 - a for a in best) > 3:
+        # quick check before the fork: a lower bound of the science still needed (the method
+        # may lower it a little), against what the science on hand allows
+        if 0.8 * self.sing_need(t.me, low=True) > t.q("available", "$S", t.pi, "sci"):
             return None
         f = t.fork()
         path = []
@@ -315,7 +319,7 @@ class EconPlanner:
                     return path
                 meth = [o for o in opts if o[1] == "wiss_methode"]
                 step = [o for o in opts if o[1] in self.pool and 0 <= self.pool[o[1]]["f"] < 4
-                        and self.pool[o[1]]["age"] >= 3 and best[self.pool[o[1]]["f"]] < 3]
+                        and self.pool[o[1]]["age"] > best[self.pool[o[1]]["f"]]]
                 pick = min(meth or step, default=None)
                 if pick is None or f.act("research", tech=pick[1]):
                     return None
